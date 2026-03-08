@@ -1,0 +1,191 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+**Purpose**
+I want generate the absorbance spectrum for my nucleic acid sample measured using a NanoDrop spectrophotometer. 
+
+**Code**
+This script imports NanoDrop spectral data exported as either a TSV or CSV file and generates an absorbance vs wavelength plot. The script automatically detects the file format, removes blank measurement rows, and converts the wavelength and absorbance values to numeric format for plotting.
+
+A corresponding metadata file containing NanoDrop summary statistics is also imported and used to annotate the plot. The metadata file must contain the word "summary" in the filename immediately before the file extension (e.g., sample_metadata_summary.csv) so that the script can automatically detect it in the same directory as the spectral data file.
+
+The script exports an interactive Plotly HTML file for interactive viewing, and SVG file for figures. Both output files are saved in the same directory as the original NanoDrop data file.
+
+```{r setup}
+graphics.off() # clear all existing plots
+
+# Load libraries
+library(ggplot2)
+library(svglite)
+library(gridExtra)
+library(plotly)
+
+```
+
+```{r function-filetype and cleanup}
+
+# Function that handles both TSV and CSV files
+read_nanodrop <- function(file) {
+  
+  # Get file extension
+  ext <- tools::file_ext(file)
+  
+  # Read file based on extension
+  if (ext == "csv") {
+    df <- read.csv(file, stringsAsFactors = FALSE)
+    
+    # NanoDrop CSV: drop metadata rows manually
+    df <- df[-c(1, 2), ]
+    colnames(df) <- c("nm", "Abs")
+    
+  } else if (ext %in% c("tsv", "txt")) {
+    df <- read.delim(
+      file,
+      skip = 2,                 # skip NanoDrop metadata
+      stringsAsFactors = FALSE
+    )
+    
+    colnames(df) <- c("nm", "Abs")
+    
+  } else {
+    stop("Unsupported file type")
+  }
+  
+  # Convert to numeric
+  df$nm  <- as.numeric(df$nm)
+  df$Abs <- as.numeric(df$Abs)
+  
+  return(df)
+}
+
+```
+
+```{r file-selection}
+# Choose input file
+input_file <- file.choose()
+
+# Locate NanoDrop summary file in same folder
+summary_file <- list.files(
+  dirname(input_file),
+  pattern = "summary",
+  full.names = TRUE
+)
+
+if (length(summary_file) == 0) {
+  stop("No summary file found in folder")
+}
+
+summary_file <- summary_file[1]
+
+```
+
+```{r load-data}
+# Read and clean NanoDrop data
+spectrum_clean <- read_nanodrop(input_file)
+
+# Read and load NanoDrop summary data
+summary_df <- read.csv(summary_file, stringsAsFactors = FALSE)
+
+# Create a single text box
+summary_text <- paste(
+  "Sample Type (DNA)",
+  paste0("Conc: ", summary_df$Nucleic.Acid.Conc., " ng/µL"),
+  paste0("A260: ", summary_df$A260),
+  paste0("A280: ", summary_df$A280),
+  paste0("260/280: ", summary_df$X260.280),
+  paste0("260/230: ", summary_df$X260.230),
+  sep = "\n"
+)
+
+```
+
+```{r plot-data}
+nanodrop_plot <- ggplot(
+  spectrum_clean,
+  aes(x = nm, y = Abs)
+) +
+  geom_line(linewidth = 1) +
+  geom_vline(xintercept = 260, linetype = "dashed", color = "red") +
+  geom_vline(xintercept = 280, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 230, linetype = "dashed", color = "darkblue") +
+  scale_x_continuous(
+    limits = c(220,350),
+    breaks = c(220,240, 260, 280, 300, 320,340),
+    expand = c(0,0)
+  )+
+  scale_y_continuous(expand= expansion(mult= c(0,0.05))
+  ) +
+  labs(
+    title = "NanoDrop Absorbance Spectrum",
+    x = "Wavelength (nm)",
+    y = "Absorbance (AU)"
+  ) +
+  theme(
+    axis.title = element_text(size = 14),
+    plot.title = element_text(size = 14, hjust = 0.5),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.background = element_blank(),
+    panel.border = element_rect(color = "black", linewidth = 0.5)
+  )
+
+# Add summary table inside plot
+nanodrop_plot <- nanodrop_plot +
+  annotate(
+    "label",
+    x = 300,
+    y = max(spectra$Abs) * 0.98,
+    label = summary_text,
+    hjust = 0,
+    size = 3.5,
+    label.size = 0.1
+  )
+
+print(nanodrop_plot)
+
+```
+
+```{r plotly-export}
+# Convert ggplot to plotly
+plotly_ggplot <- ggplotly(nanodrop_plot)
+
+# Output path
+html_file <- file.path(
+  dirname(input_file),
+  paste0 (
+    tools::file_path_sans_ext(basename (input_file)),
+    "_nanodrop_spectrum_interactive.html")
+)
+
+# Save interactive plot
+htmlwidgets::saveWidget(
+  plotly_ggplot,
+  html_file,
+  selfcontained = TRUE,
+  libdir = NULL
+)
+
+plotly_ggplot
+
+```
+
+
+```{r svg-export}
+
+# Output path
+svg_file <- file.path(
+  dirname(input_file),
+  paste0 (
+    tools :: file_path_sans_ext (basename (input_file)),
+    "_nanodrop_spectrum.svg")
+)
+
+# Save SVG
+svglite::svglite(svg_file, width = 7, height = 5)
+print(nanodrop_plot)
+dev.off()
+
+```
+
